@@ -50,9 +50,7 @@ Stable UUIDs and `UNIQUE(sensor_id, observed_at)` prevent duplicate database row
 
 The replay uses hourly ERA5 historical estimates from Open-Meteo for five Rome
 districts during 2025. Each reference file has 8,760 usable hours for the Rome
-calendar year. Four districts share the same returned source coordinates, so use
-the data to demonstrate replay and aggregation. Comparing local conditions within
-Rome would require observations at a finer spatial resolution.
+calendar year.
 [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
 
 | Item | Amount |
