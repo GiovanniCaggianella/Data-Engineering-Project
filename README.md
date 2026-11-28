@@ -12,21 +12,16 @@ speed.
 
 ## Stakeholders and requirements
 
-The value of the platform depends on what each stakeholder needs from the data.
+Imagine it is 2030 and Rome is reviewing its heat response plan. A city planner
+compares hot periods in the 2025 archive, while a civil-protection officer looks up
+the individual hours when measurements crossed the prototype thresholds.
 
-| Stakeholder | Main need | Data or output provided |
+| Stakeholder | What they need | What they get and how to interpret it |
 |---|---|---|
-| Municipal urban-planning teams | Compare weather conditions across areas and time periods | District, coordinates, observation time and weather measurements |
-| Environmental and civil-protection teams | Identify potentially dangerous conditions | Configurable temperature, wind and precipitation alert flags |
-| Data-platform operators | Check ingestion progress, failures and duplicates | Publication/arrival timestamps, Grafana progress panels and a Kafka dead-letter topic |
-| Researchers and students | Inspect reproducible data and its origin | Raw historical observations, source URL and source coordinates |
-
-Before using the system outside this prototype, the stakeholders must agree on:
-
-- which districts, pollutants and weather variables are required;
-- the spatial resolution and whether observations come from physical sensors or models;
-- the update frequency, acceptable delay and data-quality targets;
-- alert thresholds, retention time and the queries or exports needed by each team.
+| Urban planning | Compare heat across districts and time periods, with enough hourly coverage to make the comparison meaningful | Grafana shows daily or monthly mean temperature, hours above 35 °C and hours present. Use the coverage count to check whether the replay has reached the full period. |
+| Civil protection | Review when and where configured thresholds were crossed | Grafana lists each historical exceedance with district, observation time, variable and value. The flags reflect the thresholds used at ingestion and support retrospective review. Operational response would require live measurements and acknowledgement tracking. |
+| Data-platform operators | Check whether data is flowing and investigate failed records | Grafana shows arrivals and progress toward 43,800 rows. PostgreSQL enforces uniqueness per sensor and observation time. Failed records can be inspected in the Kafka dead-letter topic. |
+| Researchers and students | Reproduce the replay and trace results to the input | The five input files provide hourly coverage for 2025. Each stored record includes its source URL and coordinates. The spatial resolution limits neighbourhood-level comparisons. |
 
 ## Architecture
 
@@ -46,14 +41,19 @@ flowchart LR
 | `kafka` | Transports weather events |
 | `sensor-consumer` | Validates events and stores them in PostgreSQL |
 | `postgres` | Stores sensors, measurements and alert flags |
-| `grafana` | Displays publication progress and incoming data |
+| `grafana` | Displays ingestion progress, historical summaries and threshold exceedances |
 
 Every five seconds, the producer publishes one event for each of the five districts.
 Stable UUIDs and `UNIQUE(sensor_id, observed_at)` prevent duplicate database rows.
 
 ## Data and expected volume
 
-The included dataset represents one hourly observation for each district during 2025.
+The replay uses hourly ERA5 historical estimates from Open-Meteo for five Rome
+districts during 2025. Each reference file has 8,760 usable hours for the Rome
+calendar year. Four districts share the same returned source coordinates, so use
+the data to demonstrate replay and aggregation. Comparing local conditions within
+Rome would require observations at a finer spatial resolution.
+[Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
 
 | Item | Amount |
 |---|---:|
@@ -70,29 +70,24 @@ coordinates so that a result can be traced back to its origin.
 
 ## Queries and indexes
 
-The Grafana dashboard represents the main access patterns:
+The **RomeSensors Live Weather** dashboard shows ingestion progress, recent
+arrivals and the number of stored measurements with threshold flags. Below them,
+two panels query the same replay by observation date, in Rome local time. They
+cover the 2025 archive independently of the dashboard time picker.
 
-- total rows and ingestion progress against the expected 43,800 measurements;
-- number of measurements that triggered at least one alert;
-- temperature over arrival time, split by district;
-- latest temperature for every district;
-- the 20 most recently received measurements.
+- **2025 weather summary by district** defaults to monthly groups. Set
+  **Historical summary** to `day` for daily groups. The reporting reference stays
+  at 35 °C so the counts are comparable across periods.
+- **2025 threshold exceedances** lists each stored flag as a separate row.
+  A single observation can appear more than once if it crosses multiple thresholds.
 
-Municipal or research users can also aggregate the historical observation time. For
-example, this query returns daily averages by district:
-
-```sql
-SELECT
-    s.district,
-    date_trunc('day', m.observed_at) AS day,
-    avg(m.temperature) AS average_temperature,
-    avg(m.relative_humidity) AS average_humidity,
-    sum(m.precipitation) AS total_precipitation
-FROM measurements m
-JOIN sensors s ON s.sensor_id = m.sensor_id
-GROUP BY s.district, day
-ORDER BY day, s.district;
-```
+The exceedance table can be empty early in the replay, which starts in January.
+For the demo, wait until **Latest measurements** shows July 2025 in its
+**Observed** column. Then set **Historical summary** to `day` and use the
+column filters to find `2025-06-28` and `Prati`. The daily summary shows eight
+hours above 35 °C. With the default temperature threshold, the same eight
+observations appear in the exceedance table. The SQL for both panels is in the
+[dashboard definition](grafana/dashboards/rome-weather.json).
 
 The schema in [`database/init.sql`](database/init.sql) uses:
 
@@ -103,19 +98,43 @@ The schema in [`database/init.sql`](database/init.sql) uses:
 
 ## Running the project
 
-Docker Desktop or Docker Engine with Compose is required.
+Docker Desktop or Docker Engine with Compose is required. The input files are
+stored locally in `data/historical`. From a fresh clone, run this in PowerShell
+to download the five files. The request includes the previous UTC day so it
+covers the first hour of 2025 in Rome.
+
+```powershell
+New-Item -ItemType Directory -Force -Path data/historical | Out-Null
+$archive = 'https://archive-api.open-meteo.com/v1/archive'
+$period = 'start_date=2024-12-31&end_date=2025-12-31&models=era5&timezone=GMT&timeformat=unixtime'
+$hourly = 'hourly=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m'
+$units = 'temperature_unit=celsius&wind_speed_unit=kmh&precipitation_unit=mm'
+$locations = [ordered]@{
+    TR = 'latitude=41.8898&longitude=12.4707'
+    PR = 'latitude=41.9097&longitude=12.4597'
+    EU = 'latitude=41.8336&longitude=12.4685'
+    SG = 'latitude=41.8859&longitude=12.5096'
+    TE = 'latitude=41.9009&longitude=12.5018'
+}
+foreach ($district in $locations.GetEnumerator()) {
+    $path = "data/historical/$($district.Key)-2025-01-01-2025-12-31.json"
+    if (Test-Path -LiteralPath $path) { continue }
+    $url = "${archive}?$($district.Value)&$period&$hourly&$units"
+    Invoke-WebRequest -Uri $url -OutFile $path -UseBasicParsing -ErrorAction Stop
+}
+```
+
+For a shorter demo, copy `.env.example` to `.env` and set
+`PUBLISH_INTERVAL_MS=25` before starting Compose.
 
 ```sh
 docker compose up --build -d
 docker compose ps
 ```
 
-The input dataset is stored in `data/historical`, with one Open-Meteo JSON file for
-each district.
-
 Default access:
 
-- Grafana: [http://localhost:3000](http://localhost:3000), username `admin`, password `admin`;
+- Grafana uses `admin` as the default username and password. [RomeSensors Live Weather](http://localhost:3000/d/romesensors-live/romesensors-live-weather)
 - PostgreSQL: `localhost:55432`, database/user `romesensors`, password `romesensors_local`;
 - Kafka: `localhost:9092`.
 
