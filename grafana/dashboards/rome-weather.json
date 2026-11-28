@@ -322,17 +322,99 @@
       ],
       "title": "Latest measurements",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "romesensors-postgres"
+      },
+      "description": "Daily or monthly statistics for 2025, grouped in Rome local time. Hours present shows how much of each period has been replayed. The 35 °C reference is fixed for comparison. This panel covers the 2025 archive independently of the dashboard time picker.",
+      "fieldConfig": {
+        "defaults": { "custom": { "filterable": true, "minWidth": 100 } },
+        "overrides": []
+      },
+      "gridPos": { "h": 12, "w": 12, "x": 0, "y": 24 },
+      "id": 7,
+      "options": {
+        "cellHeight": "sm",
+        "enablePagination": true,
+        "showHeader": true
+      },
+      "pluginVersion": "13.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "romesensors-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    date_trunc(${summary_period:sqlstring}, m.observed_at AT TIME ZONE 'Europe/Rome')::date::text AS \"Period start\",\n    s.district AS \"District\",\n    round(avg(m.temperature)::numeric, 1) AS \"Mean °C\",\n    count(*) FILTER (WHERE m.temperature > 35) AS \"Hours > 35 °C\",\n    count(*) AS \"Hours present\"\nFROM measurements m\nJOIN sensors s ON s.sensor_id = m.sensor_id\nWHERE m.observed_at >= TIMESTAMP '2025-01-01' AT TIME ZONE 'Europe/Rome'\n  AND m.observed_at <  TIMESTAMP '2026-01-01' AT TIME ZONE 'Europe/Rome'\nGROUP BY 1, 2\nORDER BY 1 DESC, 2;",
+          "refId": "A"
+        }
+      ],
+      "title": "2025 weather summary by district",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "romesensors-postgres"
+      },
+      "description": "Historical review of threshold flags stored during ingestion, with one row per exceeded threshold. Observation times are shown in Rome local time. This panel covers the 2025 archive independently of the dashboard time picker.",
+      "fieldConfig": {
+        "defaults": { "custom": { "filterable": true, "minWidth": 100 } },
+        "overrides": []
+      },
+      "gridPos": { "h": 12, "w": 12, "x": 12, "y": 24 },
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "enablePagination": true,
+        "showHeader": true
+      },
+      "pluginVersion": "13.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "romesensors-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    to_char(m.observed_at AT TIME ZONE 'Europe/Rome', 'YYYY-MM-DD HH24:MI') AS \"Observed (Rome)\",\n    s.district AS \"District\",\n    e.kind AS \"Variable\",\n    e.value AS \"Value\",\n    e.unit AS \"Unit\"\nFROM measurements m\nJOIN sensors s ON s.sensor_id = m.sensor_id\nCROSS JOIN LATERAL (VALUES\n    ('Temperature', m.temperature, '°C', m.temperature_alert),\n    ('Wind speed', m.wind_speed, 'km/h', m.wind_alert),\n    ('Precipitation', m.precipitation, 'mm', m.precipitation_alert)\n) AS e(kind, value, unit, exceeded)\nWHERE m.observed_at >= TIMESTAMP '2025-01-01' AT TIME ZONE 'Europe/Rome'\n  AND m.observed_at <  TIMESTAMP '2026-01-01' AT TIME ZONE 'Europe/Rome'\n  AND e.exceeded\nORDER BY m.observed_at DESC, s.district, e.kind;",
+          "refId": "A"
+        }
+      ],
+      "title": "2025 threshold exceedances",
+      "type": "table"
     }
   ],
   "preload": false,
   "refresh": "5s",
   "schemaVersion": 42,
   "tags": ["RomeSensors", "weather"],
-  "templating": { "list": [] },
+  "templating": {
+    "list": [
+      {
+        "current": { "text": "month", "value": "month" },
+        "label": "Historical summary",
+        "name": "summary_period",
+        "options": [
+          { "selected": true, "text": "month", "value": "month" },
+          { "selected": false, "text": "day", "value": "day" }
+        ],
+        "query": "month,day",
+        "type": "custom"
+      }
+    ]
+  },
   "time": { "from": "now-15m", "to": "now" },
   "timepicker": {},
   "timezone": "browser",
   "title": "RomeSensors Live Weather",
   "uid": "romesensors-live",
-  "version": 1
+  "version": 2
 }
